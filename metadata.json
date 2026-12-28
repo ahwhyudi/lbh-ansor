@@ -1,0 +1,6 @@
+{
+  "name": "LBH Ansor Tangerang Selatan",
+  "description": "Website resmi profil lembaga, layanan bantuan hukum, edukasi masyarakat, publikasi kegiatan, dan portal pengajuan konsultasi hukum LBH Ansor Tangerang Selatan.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

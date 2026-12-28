@@ -1,0 +1,238 @@
+@import "tailwindcss";
+
+@theme {
+  /* Brand & Institutional Palette (Preserved) */
+  --color-brand: #154A14;
+  --color-brand-hover: #10380F;
+  --color-brand-soft: #EAF1E8;
+  --color-brand-muted: #C6D8C2;
+
+  /* Neutral Enterprise Surfaces & Ink */
+  --color-canvas: #FFFFFF;
+  --color-surface: #F7F9F6;
+  --color-surface-subtle: #F2F5F1;
+  --color-ink: #1F2421;
+  --color-ink-secondary: #525B56;
+  --color-ink-muted: #66706A;
+  --color-border-subtle: #E3E8E3;
+  --color-border-strong: #CBD3CB;
+
+  /* Semantic Feedback */
+  --color-success-bg: #EAF5EE;
+  --color-success-ink: #14532D;
+  --color-success-border: #BBDFC7;
+  --color-warning-bg: #FEF6E6;
+  --color-warning-ink: #8A4F08;
+  --color-warning-border: #F5D99D;
+  --color-info-bg: #EEF4FB;
+  --color-info-ink: #1D4E89;
+  --color-info-border: #C5D8F0;
+  --color-danger-bg: #FEF1F1;
+  --color-danger-ink: #991B1B;
+  --color-danger-border: #F5C2C2;
+
+  /* Typography Families */
+  --font-heading: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-body: 'Manrope', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Subtle Enterprise Shadows */
+  --shadow-xs: 0 1px 2px 0 rgb(16 32 16 / 0.04);
+  --shadow-sm: 0 2px 8px -2px rgb(16 32 16 / 0.06), 0 1px 2px 0 rgb(16 32 16 / 0.03);
+  --shadow-md: 0 12px 32px -12px rgb(16 32 16 / 0.14), 0 2px 6px -2px rgb(16 32 16 / 0.05);
+}
+
+:root {
+  /* Legacy aliases kept for full compatibility */
+  --lbh-green-primary: #154A14;
+  --lbh-green-dark: #10380F;
+  --lbh-green-light: #EAF1E8;
+  --lbh-bg-soft: #F7F9F6;
+  --lbh-white: #FFFFFF;
+  --lbh-text-dark: #1F2421;
+  --lbh-text-secondary: #525B56;
+  --lbh-border: #E3E8E3;
+
+  --font-heading: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-body: 'Manrope', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+
+  /* Fluid 2026 Typography Scale */
+  --text-display: clamp(1.875rem, 1.35rem + 1.8vw, 2.5rem);     /* 30px -> 40px */
+  --text-page: clamp(1.75rem, 1.4rem + 1vw, 2.125rem);          /* 28px -> 34px */
+  --text-section: clamp(1.25rem, 1.05rem + 0.65vw, 1.5rem);     /* 20px -> 24px */
+  --text-card: clamp(1rem, 0.96rem + 0.2vw, 1.125rem);          /* 16px -> 18px */
+  --text-body: clamp(0.875rem, 0.85rem + 0.15vw, 0.975rem);     /* 14px -> 15.6px */
+  --text-secondary: 0.875rem;                                    /* 14px */
+  --text-caption: 0.78125rem;                                    /* 12.5px */
+  --text-nav: 0.875rem;                                          /* 14px */
+
+  /* Spacing & Radius Rhythm (4px/8px grid) */
+  --radius-control: 0.5rem;   /* 8px */
+  --radius-card: 0.75rem;     /* 12px */
+  --radius-modal: 0.875rem;   /* 14px */
+  --motion-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --motion-fast: 160ms;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-body);
+    color: var(--lbh-text-dark);
+    background-color: var(--lbh-white);
+    scroll-behavior: smooth;
+    overflow-x: clip;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    overflow-x: clip;
+    font-size: var(--text-body);
+    line-height: 1.6;
+    background-color: var(--lbh-white);
+    color: var(--lbh-text-dark);
+  }
+
+  h1, h2, h3, h4, h5, h6 {
+    font-family: var(--font-heading);
+    color: var(--lbh-text-dark);
+    letter-spacing: -0.02em;
+  }
+
+  button, a, input, select, textarea {
+    font-family: inherit;
+  }
+
+  *:focus-visible {
+    outline: 2px solid var(--lbh-green-primary);
+    outline-offset: 2px;
+  }
+
+  /* Ensure form inputs don't zoom on iOS */
+  @media (max-width: 639px) {
+    input, select, textarea {
+      font-size: 16px;
+    }
+  }
+}
+
+/* Fluid Semantic Typography Helpers */
+.type-display {
+  font-family: var(--font-heading);
+  font-size: var(--text-display);
+  line-height: 1.15;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+.type-page {
+  font-family: var(--font-heading);
+  font-size: var(--text-page);
+  line-height: 1.2;
+  font-weight: 700;
+  letter-spacing: -0.022em;
+  text-wrap: balance;
+}
+
+.type-section {
+  font-family: var(--font-heading);
+  font-size: var(--text-section);
+  line-height: 1.28;
+  font-weight: 600;
+  letter-spacing: -0.018em;
+  text-wrap: balance;
+}
+
+.type-card {
+  font-family: var(--font-heading);
+  font-size: var(--text-card);
+  line-height: 1.38;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.type-body {
+  font-size: var(--text-body);
+  line-height: 1.65;
+  color: var(--lbh-text-secondary);
+}
+
+.type-caption {
+  font-size: var(--text-caption);
+  line-height: 1.45;
+  color: var(--color-ink-muted);
+}
+
+.font-heading {
+  font-family: var(--font-heading);
+}
+
+.font-body {
+  font-family: var(--font-body);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.text-balance {
+  text-wrap: balance;
+}
+
+.surface-card {
+  background-color: var(--color-canvas);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-xs);
+}
+
+.surface-card-interactive {
+  background-color: var(--color-canvas);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-xs);
+  transition:
+    border-color var(--motion-fast) var(--motion-ease),
+    box-shadow var(--motion-fast) var(--motion-ease),
+    transform var(--motion-fast) var(--motion-ease);
+}
+
+.surface-card-interactive:hover {
+  border-color: var(--color-brand-muted);
+  box-shadow: var(--shadow-sm);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-toast-in {
+  animation: toast-in 200ms var(--motion-ease) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

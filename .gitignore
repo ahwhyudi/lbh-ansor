@@ -1,0 +1,21 @@
+node_modules/
+vendor/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+.data/
+
+# Laravel generated caches & synced SPA build
+bootstrap/cache/*.php
+storage/framework/cache/data/*
+storage/framework/sessions/*
+storage/framework/views/*
+storage/logs/*.log
+storage/*.key
+public/app.html
+public/assets/
+public/src/
