@@ -595,7 +595,7 @@ export function AdminTeamManager() {
       <Modal
         open={Boolean(editing)}
         onClose={() => !saving && !uploadingPhoto && setEditing(null)}
-        title="Data Anggota Tim"
+        title="Data Anggota Tim "
         size="md"
         footer={
           <>
@@ -614,7 +614,7 @@ export function AdminTeamManager() {
       >
         {editing && (
           <div className="space-y-4">
-            <div className="max-w-[240px]">
+            {/* <div className="max-w-[240px]"> */}
               <ImageUploader
                 id="team-photo"
                 label="Foto Profil Anggota"
@@ -628,7 +628,8 @@ export function AdminTeamManager() {
                   )
                 }
               />
-            </div>
+              
+            {/* </div> */}
             <Field id="team-name" label="Nama Lengkap" required error={errors.name}>
               <Input
                 id="team-name"

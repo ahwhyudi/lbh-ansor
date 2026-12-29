@@ -103,7 +103,8 @@ export function validateUploadedImage(file: {
   }
 
   const declaredMime = (file.mimeType || '').toLowerCase().split(';')[0].trim();
-  if (declaredMime && !MIME_TO_EXT[declaredMime]) {
+  const isGenericMime = !declaredMime || declaredMime === 'application/octet-stream';
+  if (!isGenericMime && !MIME_TO_EXT[declaredMime]) {
     return {
       ok: false,
       message: 'Format file tidak didukung. Gunakan gambar JPG, JPEG, PNG, atau WebP.',
@@ -120,7 +121,7 @@ export function validateUploadedImage(file: {
 
   // Guard against extension/MIME spoofing (allow jpeg/jpg equivalence)
   const normalizedDeclared = declaredMime === 'image/jpg' ? 'image/jpeg' : declaredMime;
-  if (normalizedDeclared && normalizedDeclared !== detectedMime) {
+  if (!isGenericMime && normalizedDeclared !== detectedMime) {
     return {
       ok: false,
       message: 'Jenis file tidak sesuai dengan isi gambar sebenarnya.',

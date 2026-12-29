@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 export interface AdminTokenPayload {
   sub: string;
   name: string;
+  email?: string;
   role: string;
   jti: string;
   iat: number;
@@ -72,11 +73,15 @@ export async function verifyAdminPasscode(
 export class TokenManager {
   private revokedJtis = new Set<string>();
 
-  issue(subject: { id: string; name: string; role: string }, ttlSeconds = 8 * 60 * 60): string {
+  issue(
+    subject: { id: string; name: string; email?: string; role: string },
+    ttlSeconds = 8 * 60 * 60
+  ): string {
     const now = Math.floor(Date.now() / 1000);
     const payload: AdminTokenPayload = {
       sub: subject.id,
       name: subject.name,
+      email: subject.email,
       role: subject.role,
       jti: crypto.randomUUID(),
       iat: now,

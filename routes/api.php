@@ -21,8 +21,9 @@ Route::prefix('v1')->group(function (): void {
     Route::post('/auth/login', [AuthController::class, 'login'])
         ->middleware('throttle:10,1');
 
-    // Protected Admin CMS routes (role alias registered in bootstrap/app.php)
-    Route::middleware(['auth:sanctum', 'role'])->group(function (): void {
+    // Protected Admin CMS routes (auth.cookie bridges HttpOnly session cookie to Bearer for Sanctum)
+    Route::middleware(['auth.cookie', 'auth:sanctum', 'role'])->group(function (): void {
+        Route::get('/auth/me', [AuthController::class, 'me']);
         Route::post('/auth/logout', [AuthController::class, 'logout']);
 
         Route::prefix('admin')->group(function (): void {

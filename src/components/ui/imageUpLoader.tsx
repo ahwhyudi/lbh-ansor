@@ -5,6 +5,7 @@ import { useInteraction } from '../../context/InteractionContext';
 import {
   extractFileNameFromUrl,
   formatFileSize,
+  resolveMediaUrl,
   validateClientImageFile,
 } from '../../utils/mediaValidation';
 import { Button, cx } from './index';
@@ -41,19 +42,20 @@ export function ImagePreview({
   progress = null,
 }: ImagePreviewProps) {
   const [imgError, setImgError] = useState(false);
+  const resolvedSrc = resolveMediaUrl(src);
 
   useEffect(() => {
     setImgError(false);
-  }, [src]);
+  }, [resolvedSrc]);
 
   const resolvedFileName = fileName || (src ? extractFileNameFromUrl(src) : '');
 
   return (
     <div className="rounded-xl border border-[#E3E8E3] bg-[#F7F9F6] overflow-hidden">
       <div className={cx('relative w-full bg-[#EEF2EC]', aspectClass)}>
-        {src && !imgError ? (
+        {resolvedSrc && !imgError ? (
           <img
-            src={src}
+            src={resolvedSrc}
             alt={alt}
             onError={() => setImgError(true)}
             className={cx(
@@ -459,24 +461,12 @@ export function GalleryImageUploader({
       {urls.length > 0 ? (
         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
           {urls.map((url, idx) => (
-            <div
+            <GalleryThumbnail
               key={`${url}-${idx}`}
-              className="relative group rounded-lg overflow-hidden border border-[#E3E8E3] bg-[#F7F9F6] aspect-[4/3]"
-            >
-              <img
-                src={url}
-                alt={`Foto galeri ${idx + 1}`}
-                className="w-full h-full object-cover"
-              />
-              <button
-                type="button"
-                aria-label={`Hapus foto galeri ${idx + 1}`}
-                onClick={() => onChange(urls.filter((_, i) => i !== idx))}
-                className="absolute top-1.5 right-1.5 w-7 h-7 rounded-md bg-[#1F2421]/75 text-white hover:bg-[#991B1B] inline-flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-            </div>
+              url={url}
+              index={idx}
+              onRemove={() => onChange(urls.filter((_, i) => i !== idx))}
+            />
           ))}
         </div>
       ) : (
@@ -484,6 +474,49 @@ export function GalleryImageUploader({
           Opsional: tambahkan beberapa foto dokumentasi tambahan (JPG, PNG, WebP maks. 5 MB/file).
         </p>
       )}
+    </div>
+  );
+}
+
+function GalleryThumbnail({
+  url,
+  index,
+  onRemove,
+}: {
+  url: string;
+  index: number;
+  onRemove: () => void;
+}) {
+  const [imgError, setImgError] = useState(false);
+  const resolvedUrl = resolveMediaUrl(url);
+
+  useEffect(() => {
+    setImgError(false);
+  }, [resolvedUrl]);
+
+  return (
+    <div className="relative group rounded-lg overflow-hidden border border-[#E3E8E3] bg-[#F7F9F6] aspect-[4/3]">
+      {resolvedUrl && !imgError ? (
+        <img
+          src={resolvedUrl}
+          alt={`Foto galeri ${index + 1}`}
+          onError={() => setImgError(true)}
+          className="w-full h-full object-cover"
+        />
+      ) : (
+        <div className="w-full h-full flex flex-col items-center justify-center p-2 text-center text-[#66706A]">
+          <ImageIcon className="w-5 h-5 mb-1 opacity-70" aria-hidden="true" />
+          <span className="text-[11px] font-medium">Gagal memuat</span>
+        </div>
+      )}
+      <button
+        type="button"
+        aria-label={`Hapus foto galeri ${index + 1}`}
+        onClick={onRemove}
+        className="absolute top-1.5 right-1.5 w-7 h-7 rounded-md bg-[#1F2421]/75 text-white hover:bg-[#991B1B] inline-flex items-center justify-center transition-colors cursor-pointer"
+      >
+        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+      </button>
     </div>
   );
 }

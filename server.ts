@@ -52,20 +52,103 @@ const tokens = new TokenManager();
 const consultationLimiter = new SlidingWindowRateLimiter(10, 60_000);
 const authLimiter = new SlidingWindowRateLimiter(10, 60_000);
 
-function extractBearerToken(req: Request): string | null {
+const SESSION_COOKIE_NAME = 'lbh_cms_session';
+const SESSION_TTL_SECONDS = 8 * 60 * 60;
+
+function parseCookieHeader(cookieHeader?: string): Record<string, string> {
+  const cookies: Record<string, string> = {};
+  if (!cookieHeader) return cookies;
+  for (const part of cookieHeader.split(';')) {
+    const eqIndex = part.indexOf('=');
+    if (eqIndex <= 0) continue;
+    const key = part.slice(0, eqIndex).trim();
+    const rawValue = part.slice(eqIndex + 1).trim();
+    try {
+      cookies[key] = decodeURIComponent(rawValue);
+    } catch {
+      cookies[key] = rawValue;
+    }
+  }
+  return cookies;
+}
+
+function isSecureHttpRequest(req: Request): boolean {
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  return req.secure || forwardedProto === 'https';
+}
+
+function formatSessionCookie(req: Request, value: string, maxAgeSeconds: number): string {
+  const isSecure = isSecureHttpRequest(req);
+  const attrs = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(value)}`,
+    'Path=/',
+    `Max-Age=${maxAgeSeconds}`,
+    'HttpOnly',
+    isSecure ? 'SameSite=None' : 'SameSite=Lax',
+  ];
+  if (isSecure) {
+    attrs.push('Secure', 'Partitioned');
+  }
+  return attrs.join('; ');
+}
+
+function setSessionCookie(res: Response, req: Request, token: string): void {
+  res.setHeader('Set-Cookie', formatSessionCookie(req, token, SESSION_TTL_SECONDS));
+}
+
+function clearSessionCookie(res: Response, req: Request): void {
+  res.setHeader('Set-Cookie', formatSessionCookie(req, '', 0));
+}
+
+function extractSessionToken(req: Request): { token: string; source: 'bearer' | 'cookie' } | null {
   const header = req.headers.authorization;
-  if (!header || !header.startsWith('Bearer ')) return null;
-  const token = header.slice('Bearer '.length).trim();
-  return token || null;
+  if (header && header.startsWith('Bearer ')) {
+    const token = header.slice('Bearer '.length).trim();
+    if (token) return { token, source: 'bearer' };
+  }
+  const cookies = parseCookieHeader(req.headers.cookie);
+  const cookieToken = cookies[SESSION_COOKIE_NAME]?.trim();
+  if (cookieToken) {
+    return { token: cookieToken, source: 'cookie' };
+  }
+  return null;
+}
+
+function passesCookieCsrfCheck(req: Request): boolean {
+  const requestedWith = String(req.headers['x-requested-with'] || '').trim();
+  if (requestedWith) return true;
+
+  const origin = String(req.headers.origin || '').trim();
+  if (!origin) return false;
+  try {
+    const originHost = new URL(origin).hostname.toLowerCase();
+    const forwardedHost = String(req.headers['x-forwarded-host'] || '').split(',')[0].trim();
+    const rawHost = forwardedHost || String(req.headers.host || '').trim();
+    const expectedHost = rawHost.split(':')[0].toLowerCase();
+    return Boolean(originHost && expectedHost && originHost === expectedHost);
+  } catch {
+    return false;
+  }
 }
 
 function requireAdminAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
-  const token = extractBearerToken(req);
-  if (!token) {
+  const extracted = extractSessionToken(req);
+  if (!extracted) {
     res.status(401).json({ message: 'Autentikasi admin diperlukan.' });
     return;
   }
-  const payload = tokens.verify(token);
+  if (
+    extracted.source === 'cookie' &&
+    ['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method.toUpperCase()) &&
+    !passesCookieCsrfCheck(req)
+  ) {
+    res.status(403).json({ message: 'Permintaan lintas-situs tidak diizinkan.' });
+    return;
+  }
+  const payload = tokens.verify(extracted.token);
   if (!payload) {
     res.status(401).json({ message: 'Sesi admin telah berakhir atau token tidak valid.' });
     return;
@@ -200,11 +283,21 @@ async function startServer(): Promise<void> {
   /* ---------- AUTH ENDPOINTS ---------- */
   const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-  api.get('/auth/status', (_req, res) => {
+  api.get('/auth/status', (req, res) => {
     const state = store.getState();
     const envManaged = isEnvPasscodeSet();
     const configured = envManaged || Boolean(state.adminPasswordHash && state.adminEmail);
-    res.json({ configured, envManaged });
+    const extracted = extractSessionToken(req);
+    const payload = extracted ? tokens.verify(extracted.token) : null;
+    const user = payload
+      ? {
+          id: payload.sub,
+          name: payload.name,
+          email: payload.email || state.adminEmail || '',
+          role: payload.role,
+        }
+      : null;
+    res.json({ configured, envManaged, user });
   });
 
   api.post('/auth/setup', async (req, res) => {
@@ -267,7 +360,8 @@ async function startServer(): Promise<void> {
     });
 
     const user = { id: 'usr-1', name, email, role: 'Super Admin' };
-    const token = tokens.issue(user);
+    const token = tokens.issue(user, SESSION_TTL_SECONDS);
+    setSessionCookie(res, req, token);
     res.status(201).json({ token, user });
   });
 
@@ -290,37 +384,65 @@ async function startServer(): Promise<void> {
     }
 
     const body = req.body as Record<string, unknown>;
-    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+    const rawIdentifier =
+      (typeof body.identifier === 'string' && body.identifier.trim()) ||
+      (typeof body.username === 'string' && body.username.trim()) ||
+      (typeof body.email === 'string' && body.email.trim()) ||
+      '';
+    const identifier = rawIdentifier.toLowerCase();
     const password = typeof body.password === 'string' ? body.password : '';
 
-    if (!EMAIL_REGEX.test(email) || password.length < 8) {
-      res.status(422).json({ message: 'Email valid dan kata sandi (min. 8 karakter) wajib diisi.' });
+    if (!identifier || identifier.length > 150 || !password) {
+      res.status(422).json({ message: 'Email atau username dan kata sandi wajib diisi.' });
       return;
     }
 
     const expectedEmail = (
       process.env.ADMIN_EMAIL?.trim().toLowerCase() ||
-      state.adminEmail ||
+      state.adminEmail?.trim().toLowerCase() ||
       ''
     );
-    const emailMatches = expectedEmail ? email === expectedEmail : envManaged;
-    const valid = emailMatches && (await verifyAdminPasscode(password, state.adminPasswordHash));
+    const expectedUsername = process.env.ADMIN_USERNAME?.trim().toLowerCase() || '';
+    const expectedName = state.adminName?.trim().toLowerCase() || '';
+    const allowedIdentifiers = new Set(
+      [expectedEmail, expectedUsername, expectedName].filter(Boolean)
+    );
+
+    const identifierMatches =
+      allowedIdentifiers.size > 0 ? allowedIdentifiers.has(identifier) : envManaged;
+    const valid = identifierMatches && (await verifyAdminPasscode(password, state.adminPasswordHash));
     if (!valid) {
-      res.status(401).json({ message: 'Email atau kata sandi tidak valid.' });
+      res.status(401).json({ message: 'Email/username atau kata sandi tidak valid.' });
       return;
     }
 
     const name = state.adminName || 'Administrator CMS';
-    const user = { id: 'usr-1', name, email: expectedEmail || email, role: 'Super Admin' };
-    const token = tokens.issue(user);
+    const resolvedEmail = expectedEmail || (EMAIL_REGEX.test(identifier) ? identifier : '');
+    const user = { id: 'usr-1', name, email: resolvedEmail, role: 'Super Admin' };
+    const token = tokens.issue(user, SESSION_TTL_SECONDS);
+    setSessionCookie(res, req, token);
     res.json({ token, user });
   });
 
+  api.get('/auth/me', requireAdminAuth, (req: AuthenticatedRequest, res) => {
+    const state = store.getState();
+    const payload = req.adminUser!;
+    res.json({
+      user: {
+        id: payload.sub,
+        name: payload.name,
+        email: payload.email || state.adminEmail || '',
+        role: payload.role,
+      },
+    });
+  });
+
   api.post('/auth/logout', requireAdminAuth, (req, res) => {
-    const token = extractBearerToken(req);
-    if (token) {
-      tokens.revoke(token);
+    const extracted = extractSessionToken(req);
+    if (extracted?.token) {
+      tokens.revoke(extracted.token);
     }
+    clearSessionCookie(res, req);
     res.json({ message: 'Sesi admin berhasil diakhiri.' });
   });
 

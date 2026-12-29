@@ -94,7 +94,7 @@ interface CmsContextValue extends CmsState {
     password: string,
     passwordConfirmation: string
   ) => Promise<ActionResult>;
-  loginAdmin: (email: string, password: string) => Promise<ActionResult>;
+  loginAdmin: (identifier: string, password: string) => Promise<ActionResult>;
   logoutAdmin: () => Promise<void>;
   refreshAdminBootstrap: () => Promise<void>;
   uploadImage: (
@@ -204,7 +204,6 @@ const CmsContext = createContext<CmsContextValue | null>(null);
 export function CmsProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<CmsState>(INITIAL_PUBLIC_STATE);
   const [isBootstrapping, setIsBootstrapping] = useState(true);
-  const [authToken, setAuthToken] = useState<string | null>(null);
   const [adminUser, setAdminUser] = useState<AuthenticatedAdminUser | null>(null);
   const [authStatus, setAuthStatus] = useState<AuthStatusState>({
     configured: false,
@@ -236,42 +235,27 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const refreshAuthStatus = useCallback(async () => {
-    try {
-      const res = await fetch(apiUrl('/api/v1/auth/status'), {
-        credentials: 'omit',
-        headers: { Accept: 'application/json' },
-      });
-      if (!res.ok) return;
-      const data = (await res.json()) as { configured?: boolean; envManaged?: boolean };
-      setAuthStatus({
-        configured: Boolean(data.configured),
-        envManaged: Boolean(data.envManaged),
-        checked: true,
-      });
-    } catch {
-      setAuthStatus((prev) => ({ ...prev, checked: true }));
-    }
+  const clearAdminSession = useCallback(() => {
+    setAdminUser(null);
+    setState((prev) => ({
+      ...prev,
+      consultations: [],
+      media: [],
+      users: [],
+      logs: [],
+    }));
   }, []);
 
-  const loadAdminBootstrapWithToken = useCallback(async (token: string) => {
+  const loadAdminBootstrap = useCallback(async () => {
     const res = await fetch(apiUrl('/api/v1/admin/bootstrap'), {
-      credentials: 'omit',
+      credentials: 'include',
       headers: {
         Accept: 'application/json',
-        Authorization: `Bearer ${token}`,
+        'X-Requested-With': 'XMLHttpRequest',
       },
     });
     if (res.status === 401) {
-      setAuthToken(null);
-      setAdminUser(null);
-      setState((prev) => ({
-        ...prev,
-        consultations: [],
-        media: [],
-        users: [],
-        logs: [],
-      }));
+      clearAdminSession();
       return;
     }
     if (!res.ok) return;
@@ -291,47 +275,74 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       users: data.users ?? prev.users,
       logs: data.logs ?? prev.logs,
     }));
-  }, []);
+  }, [clearAdminSession]);
 
   useEffect(() => {
     let active = true;
     (async () => {
-      await Promise.all([loadPublicBootstrap(), refreshAuthStatus()]);
+      await Promise.all([
+        loadPublicBootstrap(),
+        (async () => {
+          try {
+            const res = await fetch(apiUrl('/api/v1/auth/status'), {
+              credentials: 'include',
+              headers: {
+                Accept: 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+              },
+            });
+            if (!res.ok) return;
+            const data = (await res.json()) as {
+              configured?: boolean;
+              envManaged?: boolean;
+              user?: AuthenticatedAdminUser | null;
+            };
+            if (!active) return;
+            setAuthStatus({
+              configured: Boolean(data.configured),
+              envManaged: Boolean(data.envManaged),
+              checked: true,
+            });
+            if (data.user) {
+              setAdminUser(data.user);
+              await loadAdminBootstrap();
+            }
+          } catch {
+            // Keep defaults when offline
+          } finally {
+            if (active) {
+              setAuthStatus((prev) => ({ ...prev, checked: true }));
+            }
+          }
+        })(),
+      ]);
       if (active) setIsBootstrapping(false);
     })();
     return () => {
       active = false;
     };
-  }, [loadPublicBootstrap, refreshAuthStatus]);
+  }, [loadPublicBootstrap, loadAdminBootstrap]);
 
   const adminFetch = useCallback(
     async (path: string, init: RequestInit = {}): Promise<Response | null> => {
-      if (!authToken) return null;
+      if (!adminUser) return null;
       const res = await fetch(apiUrl(path), {
         ...init,
-        credentials: 'omit',
+        credentials: 'include',
         headers: {
           Accept: 'application/json',
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${authToken}`,
+          'X-Requested-With': 'XMLHttpRequest',
           ...(init.headers || {}),
         },
       });
       if (res.status === 401) {
-        setAuthToken(null);
-        setAdminUser(null);
-        setState((prev) => ({
-          ...prev,
-          consultations: [],
-          media: [],
-          users: [],
-          logs: [],
-        }));
+        clearAdminSession();
         return null;
       }
       return res;
     },
-    [authToken]
+    [adminUser, clearAdminSession]
   );
 
   const runAdminMutation = useCallback(
@@ -340,7 +351,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       init: RequestInit,
       fallbackError: string
     ): Promise<ActionResult> => {
-      if (!authToken) {
+      if (!adminUser) {
         return { ok: false, error: 'Sesi admin telah berakhir. Silakan masuk kembali.' };
       }
       try {
@@ -350,7 +361,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         }
         const result = await readResult(res, fallbackError);
         if (result.ok) {
-          await loadAdminBootstrapWithToken(authToken);
+          await loadAdminBootstrap();
         }
         return result;
       } catch {
@@ -360,7 +371,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         };
       }
     },
-    [adminFetch, authToken, loadAdminBootstrapWithToken]
+    [adminFetch, adminUser, loadAdminBootstrap]
   );
 
   const uploadImage = useCallback(
@@ -369,7 +380,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       folder: UploadedImageMeta['folder'],
       onProgress?: (percent: number) => void
     ): Promise<UploadResult> => {
-      if (!authToken) {
+      if (!adminUser) {
         return Promise.resolve({
           ok: false,
           error: 'Sesi admin telah berakhir. Silakan masuk kembali.',
@@ -383,9 +394,9 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         formData.append('image', file);
 
         xhr.open('POST', apiUrl('/api/v1/admin/uploads'), true);
-        xhr.withCredentials = false;
+        xhr.withCredentials = true;
         xhr.setRequestHeader('Accept', 'application/json');
-        xhr.setRequestHeader('Authorization', `Bearer ${authToken}`);
+        xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
 
         xhr.upload.onprogress = (event) => {
           if (event.lengthComputable && onProgress) {
@@ -420,15 +431,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
           }
 
           if (xhr.status === 401) {
-            setAuthToken(null);
-            setAdminUser(null);
-            setState((prev) => ({
-              ...prev,
-              consultations: [],
-              media: [],
-              users: [],
-              logs: [],
-            }));
+            clearAdminSession();
             resolve({
               ok: false,
               error: 'Sesi admin telah berakhir. Silakan masuk kembali.',
@@ -481,7 +484,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         xhr.send(formData);
       });
     },
-    [authToken]
+    [adminUser, clearAdminSession]
   );
 
   const deleteUploadedFile = useCallback(
@@ -508,10 +511,11 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     try {
       const res = await fetch(apiUrl('/api/v1/auth/setup'), {
         method: 'POST',
-        credentials: 'omit',
+        credentials: 'include',
         headers: {
           Accept: 'application/json',
           'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
         },
         body: JSON.stringify({
           name: name.trim(),
@@ -526,7 +530,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         message?: string;
         errors?: Record<string, string[]>;
       };
-      if (!res.ok || !data.token || !data.user) {
+      if (!res.ok || !data.user) {
         const firstErr = data.errors
           ? Object.values(data.errors).flat().find(Boolean)
           : undefined;
@@ -536,27 +540,29 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
           errors: data.errors,
         };
       }
-      setAuthToken(data.token);
       setAdminUser(data.user);
       setAuthStatus((prev) => ({ ...prev, configured: true, checked: true }));
-      await loadAdminBootstrapWithToken(data.token);
+      await loadAdminBootstrap();
       return { ok: true };
     } catch {
       return { ok: false, error: 'Tidak dapat terhubung ke server API.' };
     }
   };
 
-  const loginAdmin = async (email: string, password: string): Promise<ActionResult> => {
+  const loginAdmin = async (identifier: string, password: string): Promise<ActionResult> => {
     try {
+      const cleanId = identifier.trim();
       const res = await fetch(apiUrl('/api/v1/auth/login'), {
         method: 'POST',
-        credentials: 'omit',
+        credentials: 'include',
         headers: {
           Accept: 'application/json',
           'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
         },
         body: JSON.stringify({
-          email: email.trim().toLowerCase(),
+          identifier: cleanId,
+          email: cleanId,
           password,
         }),
       });
@@ -566,19 +572,18 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         message?: string;
         errors?: Record<string, string[]>;
       };
-      if (!res.ok || !data.token || !data.user) {
+      if (!res.ok || !data.user) {
         const firstErr = data.errors
           ? Object.values(data.errors).flat().find(Boolean)
           : undefined;
         return {
           ok: false,
-          error: firstErr || data.message || 'Email atau kata sandi tidak valid.',
+          error: firstErr || data.message || 'Email/username atau kata sandi tidak valid.',
           errors: data.errors,
         };
       }
-      setAuthToken(data.token);
       setAdminUser(data.user);
-      await loadAdminBootstrapWithToken(data.token);
+      await loadAdminBootstrap();
       return { ok: true };
     } catch {
       return { ok: false, error: 'Tidak dapat terhubung ke server API.' };
@@ -586,35 +591,25 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
   };
 
   const logoutAdmin = async (): Promise<void> => {
-    if (authToken) {
-      try {
-        await fetch(apiUrl('/api/v1/auth/logout'), {
-          method: 'POST',
-          credentials: 'omit',
-          headers: {
-            Accept: 'application/json',
-            Authorization: `Bearer ${authToken}`,
-          },
-        });
-      } catch {
-        // Ignore network errors on logout
-      }
+    try {
+      await fetch(apiUrl('/api/v1/auth/logout'), {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          Accept: 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+      });
+    } catch {
+      // Ignore network errors on logout
     }
-    setAuthToken(null);
-    setAdminUser(null);
-    setState((prev) => ({
-      ...prev,
-      consultations: [],
-      media: [],
-      users: [],
-      logs: [],
-    }));
+    clearAdminSession();
     await loadPublicBootstrap();
   };
 
   const refreshAdminBootstrap = async (): Promise<void> => {
-    if (authToken) {
-      await loadAdminBootstrapWithToken(authToken);
+    if (adminUser) {
+      await loadAdminBootstrap();
     }
   };
 
@@ -762,8 +757,8 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         : undefined;
       throw new Error(firstErr || data.message || 'Gagal mengirim permohonan konsultasi.');
     }
-    if (authToken) {
-      await loadAdminBootstrapWithToken(authToken);
+    if (adminUser) {
+      await loadAdminBootstrap();
     }
     return {
       registrationNumber: data.registrationNumber,
@@ -864,7 +859,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     );
 
   const resetDemoData = async (): Promise<ActionResult> => {
-    if (!authToken) {
+    if (!adminUser) {
       return { ok: false, error: 'Sesi admin telah berakhir.' };
     }
     try {
@@ -882,7 +877,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       }
       const result = await readResult(res, 'Gagal mereset data demo.');
       if (result.ok) {
-        await loadAdminBootstrapWithToken(authToken);
+        await loadAdminBootstrap();
       }
       return result;
     } catch {
@@ -896,7 +891,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         ...state,
         isBootstrapping,
         authStatus,
-        isAdminAuthenticated: Boolean(authToken && adminUser),
+        isAdminAuthenticated: Boolean(adminUser),
         adminUser,
         setupAdminAccount,
         loginAdmin,

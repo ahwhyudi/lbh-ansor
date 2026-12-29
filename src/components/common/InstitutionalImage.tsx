@@ -1,5 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Scale } from 'lucide-react';
+import { resolveMediaUrl } from '../../utils/mediaValidation';
 
 interface InstitutionalImageProps {
   src?: string;
@@ -17,8 +18,13 @@ export function InstitutionalImage({
   priority = false,
 }: InstitutionalImageProps) {
   const [hasError, setHasError] = useState(false);
+  const resolvedSrc = resolveMediaUrl(src);
 
-  if (!src || hasError) {
+  useEffect(() => {
+    setHasError(false);
+  }, [resolvedSrc]);
+
+  if (!resolvedSrc || hasError) {
     return (
       <div
         className={`flex flex-col items-center justify-center bg-[#EAF1E8] text-[#154A14] p-6 text-center ${className}`}
@@ -35,7 +41,7 @@ export function InstitutionalImage({
 
   return (
     <img
-      src={src}
+      src={resolvedSrc}
       alt={alt}
       referrerPolicy="no-referrer"
       loading={priority ? 'eager' : 'lazy'}

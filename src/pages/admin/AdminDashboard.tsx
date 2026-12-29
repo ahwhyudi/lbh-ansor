@@ -4,12 +4,15 @@ import {
   Briefcase,
   Building2,
   Calendar,
+  Eye,
+  EyeOff,
   FileText,
   FolderOpen,
   Image as ImageIcon,
   Inbox,
   KeyRound,
   LayoutDashboard,
+  Loader2,
   Lock,
   LogOut,
   Menu,
@@ -103,6 +106,13 @@ const MENU_GROUPS: { title: string; items: MenuItem[] }[] = [
 ];
 
 const ALL_MENU_ITEMS = MENU_GROUPS.flatMap((g) => g.items);
+const VALID_TABS = new Set<AdminTab>(ALL_MENU_ITEMS.map((item) => item.id));
+
+function readInitialAdminTab(): AdminTab {
+  if (typeof window === 'undefined') return 'dashboard';
+  const param = new URLSearchParams(window.location.search).get('tab');
+  return param && VALID_TABS.has(param as AdminTab) ? (param as AdminTab) : 'dashboard';
+}
 
 export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
   const {
@@ -115,15 +125,16 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
     logoutAdmin,
   } = useCms();
 
-  const [activeTab, setActiveTab] = useState<AdminTab>('dashboard');
+  const [activeTab, setActiveTab] = useState<AdminTab>(readInitialAdminTab);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [menuQuery, setMenuQuery] = useState('');
 
   const { withLoading, toast } = useInteraction();
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [passwordConfirm, setPasswordConfirm] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
   const [authFieldErrors, setAuthFieldErrors] = useState<Record<string, string>>({});
   const [authSubmitting, setAuthSubmitting] = useState(false);
@@ -168,10 +179,15 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
     if (!authStatus.configured && !name.trim()) {
       nextErrors.name = 'Nama lengkap administrator wajib diisi.';
     }
-    if (!email.trim()) {
-      nextErrors.email = 'Email admin wajib diisi.';
-    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim())) {
-      nextErrors.email = 'Format email tidak valid.';
+    if (!identifier.trim()) {
+      nextErrors.identifier = authStatus.configured
+        ? 'Email atau username wajib diisi.'
+        : 'Email admin wajib diisi.';
+    } else if (
+      !authStatus.configured &&
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(identifier.trim())
+    ) {
+      nextErrors.identifier = 'Format email tidak valid.';
     }
     if (!password) {
       nextErrors.password = 'Kata sandi wajib diisi.';
@@ -195,8 +211,8 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
         authStatus.configured ? 'Memverifikasi akun admin...' : 'Mengaktifkan akun admin...',
         () =>
           authStatus.configured
-            ? loginAdmin(email, password)
-            : setupAdminAccount(name, email, password, passwordConfirm)
+            ? loginAdmin(identifier, password)
+            : setupAdminAccount(name, identifier, password, passwordConfirm)
       );
 
       if (!result.ok) {
@@ -249,13 +265,16 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
           </div>
 
           {!authStatus.checked ? (
-            <p className="text-[14px] text-[#525B56]">Memuat status keamanan server...</p>
+            <div className="flex items-center gap-3 py-4 text-[14px] text-[#525B56]">
+              <Loader2 className="w-5 h-5 animate-spin text-[#154A14] shrink-0" aria-hidden="true" />
+              <span>Memeriksa sesi login...</span>
+            </div>
           ) : (
             <>
               <p className="text-[14px] text-[#525B56] leading-relaxed">
                 {authStatus.configured
-                  ? 'Masukkan email dan kata sandi administrator untuk mengakses pengelolaan konten dan data permohonan konsultasi.'
-                  : 'Akun admin belum dikonfigurasi. Buat akun Super Admin awal (nama, email, dan kata sandi minimal 8 karakter) untuk mengamankan panel CMS.'}
+                  ? 'Masukkan email atau username dan kata sandi Anda untuk membuka Dashboard CMS.'
+                  : 'Belum ada akun admin di server ini. Buat akun Super Admin pertama untuk mulai mengelola konten CMS.'}
               </p>
 
               {authError && <Alert tone="error">{authError}</Alert>}
@@ -287,25 +306,29 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                 )}
 
                 <Field
-                  id="admin-email"
-                  label="Email Admin"
+                  id="admin-identifier"
+                  label={authStatus.configured ? 'Email atau Username' : 'Email Admin'}
                   required
-                  error={authFieldErrors.email}
+                  error={authFieldErrors.identifier}
                 >
                   <Input
-                    id="admin-email"
-                    type="email"
+                    id="admin-identifier"
+                    type={authStatus.configured ? 'text' : 'email'}
                     required
                     autoComplete="username"
-                    value={email}
+                    value={identifier}
                     onChange={(e) => {
-                      setEmail(e.target.value);
-                      if (authFieldErrors.email) {
-                        setAuthFieldErrors((prev) => ({ ...prev, email: '' }));
+                      setIdentifier(e.target.value);
+                      if (authFieldErrors.identifier) {
+                        setAuthFieldErrors((prev) => ({ ...prev, identifier: '' }));
                       }
                     }}
-                    placeholder="admin@lbhansortangsel.or.id"
-                    aria-invalid={Boolean(authFieldErrors.email)}
+                    placeholder={
+                      authStatus.configured
+                        ? 'admin@lbhansortangsel.or.id atau username'
+                        : 'admin@lbhansortangsel.or.id'
+                    }
+                    aria-invalid={Boolean(authFieldErrors.identifier)}
                   />
                 </Field>
 
@@ -315,22 +338,38 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                   required
                   error={authFieldErrors.password}
                 >
-                  <Input
-                    id="admin-password"
-                    type="password"
-                    required
-                    minLength={8}
-                    autoComplete={authStatus.configured ? 'current-password' : 'new-password'}
-                    value={password}
-                    onChange={(e) => {
-                      setPassword(e.target.value);
-                      if (authFieldErrors.password) {
-                        setAuthFieldErrors((prev) => ({ ...prev, password: '' }));
+                  <div className="relative">
+                    <Input
+                      id="admin-password"
+                      type={showPassword ? 'text' : 'password'}
+                      required
+                      autoComplete={authStatus.configured ? 'current-password' : 'new-password'}
+                      value={password}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        if (authFieldErrors.password) {
+                          setAuthFieldErrors((prev) => ({ ...prev, password: '' }));
+                        }
+                      }}
+                      placeholder={
+                        authStatus.configured ? 'Masukkan kata sandi' : 'Minimal 8 karakter'
                       }
-                    }}
-                    placeholder="Minimal 8 karakter"
-                    aria-invalid={Boolean(authFieldErrors.password)}
-                  />
+                      className="pr-10"
+                      aria-invalid={Boolean(authFieldErrors.password)}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 w-7 h-7 inline-flex items-center justify-center rounded-md text-[#66706A] hover:text-[#1F2421] hover:bg-[#F2F5F1] cursor-pointer"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="w-4 h-4" aria-hidden="true" />
+                      ) : (
+                        <Eye className="w-4 h-4" aria-hidden="true" />
+                      )}
+                    </button>
+                  </div>
                 </Field>
 
                 {!authStatus.configured && (
@@ -394,6 +433,10 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
   const handleSelectTab = (tab: AdminTab) => {
     setActiveTab(tab);
     setSidebarOpen(false);
+    const nextUrl = tab === 'dashboard' ? '/admin' : `/admin?tab=${encodeURIComponent(tab)}`;
+    if (`${window.location.pathname}${window.location.search}` !== nextUrl) {
+      window.history.replaceState({}, '', nextUrl);
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 

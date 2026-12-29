@@ -417,11 +417,46 @@ class AdminCmsController extends Controller
 
     public function uploadImage(Request $request): JsonResponse
     {
+        $contentLength = (int) $request->server('CONTENT_LENGTH', 0);
+        if (! $request->hasFile('image') && empty($request->all()) && $contentLength > 0) {
+            $postMax = ini_get('post_max_size') ?: '8M';
+            return response()->json([
+                'message' => "Ukuran file melebihi batas server PHP (post_max_size={$postMax}). Naikkan upload_max_filesize dan post_max_size di php.ini (mis. 8M / 10M).",
+            ], 413);
+        }
+
+        if ($request->hasFile('image')) {
+            $rawFile = $request->file('image');
+            if ($rawFile && ! $rawFile->isValid()) {
+                $errorCode = $rawFile->getError();
+                if ($errorCode === UPLOAD_ERR_INI_SIZE || $errorCode === UPLOAD_ERR_FORM_SIZE) {
+                    $uploadMax = ini_get('upload_max_filesize') ?: '2M';
+                    return response()->json([
+                        'message' => "Ukuran gambar melebihi batas server PHP (upload_max_filesize={$uploadMax}). Naikkan upload_max_filesize dan post_max_size di php.ini (mis. 8M / 10M).",
+                    ], 413);
+                }
+
+                $errorMessages = [
+                    UPLOAD_ERR_PARTIAL => 'File hanya terunggah sebagian. Silakan coba lagi.',
+                    UPLOAD_ERR_NO_FILE => 'Pilih file gambar untuk diunggah.',
+                    UPLOAD_ERR_NO_TMP_DIR => 'Folder sementara server PHP tidak tersedia. Periksa konfigurasi upload_tmp_dir.',
+                    UPLOAD_ERR_CANT_WRITE => 'Server gagal menulis file ke disk. Periksa izin folder storage/app/public.',
+                    UPLOAD_ERR_EXTENSION => 'Unggahan gambar dihentikan oleh ekstensi PHP.',
+                ];
+
+                return response()->json([
+                    'message' => $errorMessages[$errorCode] ?? 'Gagal mengunggah gambar ke server.',
+                ], 422);
+            }
+        }
+
         $validated = $request->validate([
             'image' => ['required', 'file', 'image', 'mimes:jpg,jpeg,png,webp', 'max:5120'],
             'folder' => ['nullable', 'string', Rule::in(['media', 'articles', 'activities', 'team'])],
         ], [
             'image.required' => 'Pilih file gambar untuk diunggah.',
+            'image.file' => 'File gambar tidak dapat dibaca oleh server.',
+            'image.uploaded' => 'File gagal diunggah. Periksa batas upload_max_filesize/post_max_size di php.ini dan izin folder storage.',
             'image.image' => 'File yang dipilih bukan gambar yang valid.',
             'image.mimes' => 'Format file tidak didukung. Gunakan JPG, JPEG, PNG, atau WebP.',
             'image.max' => 'Ukuran gambar melebihi batas maksimal 5 MB.',
@@ -436,11 +471,17 @@ class AdminCmsController extends Controller
             ], 422);
         }
 
+        $disk = Storage::disk('public');
+        $directory = "uploads/{$folder}";
+        if (! $disk->exists($directory)) {
+            $disk->makeDirectory($directory);
+        }
+
         $safeName = time() . '-' . Str::uuid()->toString() . '.' . ($ext === 'jpeg' ? 'jpg' : $ext);
-        $storedPath = $file->storeAs("uploads/{$folder}", $safeName, 'public');
-        if (! $storedPath) {
+        $storedPath = $file->storeAs($directory, $safeName, 'public');
+        if ($storedPath === false || $storedPath === '') {
             return response()->json([
-                'message' => 'Gagal menyimpan file gambar ke storage server.',
+                'message' => 'Gagal menyimpan file gambar ke storage server. Pastikan folder storage/app/public dapat ditulis.',
             ], 500);
         }
 
@@ -449,7 +490,7 @@ class AdminCmsController extends Controller
             'url' => $url,
             'path' => $storedPath,
             'originalName' => basename($file->getClientOriginalName()),
-            'mimeType' => $file->getMimeType(),
+            'mimeType' => $file->getMimeType() ?: 'image/' . ($ext === 'jpg' ? 'jpeg' : $ext),
             'size' => $file->getSize(),
             'folder' => $folder,
             'uploadedAt' => now()->format('Y-m-d'),
@@ -475,9 +516,15 @@ class AdminCmsController extends Controller
             'caption' => ['nullable', 'string', 'max:500'],
         ]);
 
+        if (! $this->isSafeImageUrl($v['url'])) {
+            return response()->json([
+                'message' => 'URL gambar tidak valid atau menggunakan protokol yang tidak diizinkan.',
+            ], 422);
+        }
+
         $asset = MediaAsset::create([
             'title' => $v['title'],
-            'url' => $v['url'],
+            'url' => trim($v['url']),
             'category' => $v['category'],
             'uploaded_at' => now()->format('Y-m-d'),
             'caption' => $v['caption'] ?? $v['title'],
@@ -497,11 +544,17 @@ class AdminCmsController extends Controller
             'caption' => ['nullable', 'string', 'max:500'],
         ]);
 
+        if (! $this->isSafeImageUrl($v['url'])) {
+            return response()->json([
+                'message' => 'URL gambar tidak valid atau menggunakan protokol yang tidak diizinkan.',
+            ], 422);
+        }
+
         $asset = MediaAsset::findOrFail($id);
         $oldUrl = $asset->url;
         $asset->fill([
             'title' => $v['title'],
-            'url' => $v['url'],
+            'url' => trim($v['url']),
             'category' => $v['category'],
             'caption' => $v['caption'] ?? $v['title'],
         ])->save();
@@ -617,6 +670,19 @@ class AdminCmsController extends Controller
             || Article::where('image_url', $url)->exists()
             || Activity::where('image_url', $url)->exists()
             || TeamMember::where('photo_url', $url)->exists();
+    }
+
+    private function isSafeImageUrl(string $url): bool
+    {
+        $trimmed = trim($url);
+        if ($trimmed === '') {
+            return false;
+        }
+        if (str_starts_with($trimmed, '/')) {
+            return ! str_starts_with($trimmed, '//');
+        }
+        $scheme = strtolower((string) parse_url($trimmed, PHP_URL_SCHEME));
+        return in_array($scheme, ['http', 'https'], true);
     }
 
     private function deleteStorageFileIfUnreferenced(string $url): bool

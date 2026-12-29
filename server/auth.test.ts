@@ -18,11 +18,17 @@ test('hashPassword and verifyPassword use salted scrypt hashes safely', async ()
 
 test('TokenManager issues, verifies, rejects tampering, and revokes tokens', () => {
   const manager = new TokenManager();
-  const token = manager.issue({ id: 'usr-1', name: 'Admin', role: 'Super Admin' });
+  const token = manager.issue({
+    id: 'usr-1',
+    name: 'Admin',
+    email: 'admin@lbh.example',
+    role: 'Super Admin',
+  });
 
   const verified = manager.verify(token);
   assert.ok(verified);
   assert.equal(verified.sub, 'usr-1');
+  assert.equal(verified.email, 'admin@lbh.example');
   assert.equal(verified.role, 'Super Admin');
 
   const tampered = `${token.slice(0, -2)}xx`;

@@ -28,8 +28,9 @@ export function validateClientImageFile(file: {
 
   const lowerName = (file.name || '').toLowerCase();
   const hasAllowedExt = ALLOWED_IMAGE_EXTENSIONS.some((ext) => lowerName.endsWith(ext));
-  const mime = (file.type || '').toLowerCase();
-  const normalizedMime = mime === 'image/jpg' ? 'image/jpeg' : mime;
+  const rawMime = (file.type || '').toLowerCase().split(';')[0].trim();
+  const normalizedMime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+  const isGenericMime = !normalizedMime || normalizedMime === 'application/octet-stream';
   const hasAllowedMime = (ALLOWED_IMAGE_MIME_TYPES as readonly string[]).includes(normalizedMime);
 
   if (!hasAllowedMime && !hasAllowedExt) {
@@ -39,7 +40,7 @@ export function validateClientImageFile(file: {
     };
   }
 
-  if (normalizedMime && !hasAllowedMime) {
+  if (!isGenericMime && !hasAllowedMime) {
     return {
       ok: false,
       message: 'Format file tidak didukung. Pilih gambar JPG, JPEG, PNG, atau WebP.',
@@ -61,6 +62,29 @@ export function isSafeImageUrl(url: string): boolean {
   } catch {
     return false;
   }
+}
+
+const DEFAULT_API_BASE = (
+  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL || ''
+).replace(/\/$/, '');
+
+export function resolveMediaUrl(url?: string, apiBase: string = DEFAULT_API_BASE): string {
+  const trimmed = (url || '').trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('blob:')) {
+    return trimmed;
+  }
+  if (!isSafeImageUrl(trimmed)) {
+    return '';
+  }
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+    return trimmed;
+  }
+  const cleanBase = (apiBase || '').replace(/\/$/, '');
+  if (cleanBase && (trimmed.startsWith('/storage/') || trimmed.startsWith('/uploads/'))) {
+    return `${cleanBase}${trimmed}`;
+  }
+  return trimmed;
 }
 
 export function extractFileNameFromUrl(url: string): string {
