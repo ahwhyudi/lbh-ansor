@@ -5,8 +5,9 @@ import express, { type NextFunction, type Request, type Response } from 'express
 import { createServer as createViteServer } from 'vite';
 import {
   SlidingWindowRateLimiter,
-  TokenManager,
+  generateOpaqueSessionToken,
   hashPassword,
+  hashSessionToken,
   isEnvPasscodeSet,
   verifyAdminPasscode,
   type AdminTokenPayload,
@@ -48,12 +49,69 @@ interface AuthenticatedRequest extends Request {
 
 const PORT = Number(process.env.PORT || 3000);
 const store = new CmsStore();
-const tokens = new TokenManager();
 const consultationLimiter = new SlidingWindowRateLimiter(10, 60_000);
 const authLimiter = new SlidingWindowRateLimiter(10, 60_000);
 
 const SESSION_COOKIE_NAME = 'lbh_cms_session';
-const SESSION_TTL_SECONDS = 8 * 60 * 60;
+const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60; // 30 days
+
+function issuePersistentSession(subject: {
+  id: string;
+  name: string;
+  email?: string;
+  role: string;
+}): string {
+  const rawToken = generateOpaqueSessionToken();
+  const tokenHash = hashSessionToken(rawToken);
+  const now = Math.floor(Date.now() / 1000);
+  const expiresAt = now + SESSION_TTL_SECONDS;
+  store.mutate((draft) => {
+    const active = (draft.sessions || []).filter((s) => s.expiresAt > now);
+    draft.sessions = [
+      {
+        tokenHash,
+        userId: subject.id,
+        name: subject.name,
+        email: subject.email || '',
+        role: subject.role,
+        createdAt: now,
+        expiresAt,
+      },
+      ...active,
+    ].slice(0, 20);
+  });
+  return rawToken;
+}
+
+function verifyPersistentSession(rawToken: string): AdminTokenPayload | null {
+  if (!rawToken || rawToken.length < 16) return null;
+  const candidateHash = hashSessionToken(rawToken);
+  const now = Math.floor(Date.now() / 1000);
+  const session = (store.getState().sessions || []).find(
+    (s) => s.tokenHash === candidateHash && s.expiresAt > now
+  );
+  if (!session) return null;
+  return {
+    sub: session.userId,
+    name: session.name,
+    email: session.email,
+    role: session.role,
+    jti: session.tokenHash.slice(0, 16),
+    iat: session.createdAt,
+    exp: session.expiresAt,
+  };
+}
+
+function revokePersistentSession(rawToken: string): void {
+  if (!rawToken) return;
+  const targetHash = hashSessionToken(rawToken);
+  const now = Math.floor(Date.now() / 1000);
+  store.mutate((draft) => {
+    draft.sessions = (draft.sessions || []).filter(
+      (s) => s.tokenHash !== targetHash && s.expiresAt > now
+    );
+  });
+}
 
 function parseCookieHeader(cookieHeader?: string): Record<string, string> {
   const cookies: Record<string, string> = {};
@@ -73,19 +131,46 @@ function parseCookieHeader(cookieHeader?: string): Record<string, string> {
 }
 
 function isSecureHttpRequest(req: Request): boolean {
+  if (req.secure) return true;
+
   const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
     .split(',')[0]
     .trim()
     .toLowerCase();
-  return req.secure || forwardedProto === 'https';
+  if (forwardedProto === 'https') return true;
+
+  const forwarded = String(req.headers['forwarded'] || '').toLowerCase();
+  if (/proto\s*=\s*https\b/.test(forwarded)) return true;
+
+  const forwardedSsl = String(req.headers['x-forwarded-ssl'] || '').trim().toLowerCase();
+  if (forwardedSsl === 'on') return true;
+
+  const origin = String(req.headers['origin'] || '').trim().toLowerCase();
+  if (origin.startsWith('https://')) return true;
+
+  const referer = String(req.headers['referer'] || '').trim().toLowerCase();
+  if (referer.startsWith('https://')) return true;
+
+  const rawHost = String(req.headers['x-forwarded-host'] || req.headers['host'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  if (rawHost.endsWith('.run.app')) return true;
+
+  return false;
 }
 
 function formatSessionCookie(req: Request, value: string, maxAgeSeconds: number): string {
   const isSecure = isSecureHttpRequest(req);
+  const expiresAt =
+    maxAgeSeconds <= 0
+      ? 'Thu, 01 Jan 1970 00:00:00 GMT'
+      : new Date(Date.now() + maxAgeSeconds * 1000).toUTCString();
   const attrs = [
     `${SESSION_COOKIE_NAME}=${encodeURIComponent(value)}`,
     'Path=/',
     `Max-Age=${maxAgeSeconds}`,
+    `Expires=${expiresAt}`,
     'HttpOnly',
     isSecure ? 'SameSite=None' : 'SameSite=Lax',
   ];
@@ -148,7 +233,7 @@ function requireAdminAuth(req: AuthenticatedRequest, res: Response, next: NextFu
     res.status(403).json({ message: 'Permintaan lintas-situs tidak diizinkan.' });
     return;
   }
-  const payload = tokens.verify(extracted.token);
+  const payload = verifyPersistentSession(extracted.token);
   if (!payload) {
     res.status(401).json({ message: 'Sesi admin telah berakhir atau token tidak valid.' });
     return;
@@ -165,7 +250,6 @@ async function startServer(): Promise<void> {
 
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     next();
   });
@@ -283,12 +367,19 @@ async function startServer(): Promise<void> {
   /* ---------- AUTH ENDPOINTS ---------- */
   const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+  api.use('/auth', (_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Vary', 'Cookie, Authorization');
+    next();
+  });
+
   api.get('/auth/status', (req, res) => {
     const state = store.getState();
     const envManaged = isEnvPasscodeSet();
     const configured = envManaged || Boolean(state.adminPasswordHash && state.adminEmail);
     const extracted = extractSessionToken(req);
-    const payload = extracted ? tokens.verify(extracted.token) : null;
+    const payload = extracted ? verifyPersistentSession(extracted.token) : null;
     const user = payload
       ? {
           id: payload.sub,
@@ -360,7 +451,7 @@ async function startServer(): Promise<void> {
     });
 
     const user = { id: 'usr-1', name, email, role: 'Super Admin' };
-    const token = tokens.issue(user, SESSION_TTL_SECONDS);
+    const token = issuePersistentSession(user);
     setSessionCookie(res, req, token);
     res.status(201).json({ token, user });
   });
@@ -419,7 +510,7 @@ async function startServer(): Promise<void> {
     const name = state.adminName || 'Administrator CMS';
     const resolvedEmail = expectedEmail || (EMAIL_REGEX.test(identifier) ? identifier : '');
     const user = { id: 'usr-1', name, email: resolvedEmail, role: 'Super Admin' };
-    const token = tokens.issue(user, SESSION_TTL_SECONDS);
+    const token = issuePersistentSession(user);
     setSessionCookie(res, req, token);
     res.json({ token, user });
   });
@@ -440,7 +531,7 @@ async function startServer(): Promise<void> {
   api.post('/auth/logout', requireAdminAuth, (req, res) => {
     const extracted = extractSessionToken(req);
     if (extracted?.token) {
-      tokens.revoke(extracted.token);
+      revokePersistentSession(extracted.token);
     }
     clearSessionCookie(res, req);
     res.json({ message: 'Sesi admin berhasil diakhiri.' });
@@ -448,6 +539,12 @@ async function startServer(): Promise<void> {
 
   /* ---------- PROTECTED ADMIN CMS ROUTES ---------- */
   const admin = express.Router();
+  admin.use((_req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Vary', 'Cookie, Authorization');
+    next();
+  });
   admin.use(requireAdminAuth);
 
   admin.get('/bootstrap', (_req, res) => {

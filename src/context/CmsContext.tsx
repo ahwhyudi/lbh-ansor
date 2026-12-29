@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import {
   INITIAL_ACTIVITIES,
   INITIAL_ARTICLE_CATEGORIES,
@@ -205,6 +205,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<CmsState>(INITIAL_PUBLIC_STATE);
   const [isBootstrapping, setIsBootstrapping] = useState(true);
   const [adminUser, setAdminUser] = useState<AuthenticatedAdminUser | null>(null);
+  const adminTokenRef = useRef<string | null>(null);
   const [authStatus, setAuthStatus] = useState<AuthStatusState>({
     configured: false,
     envManaged: false,
@@ -236,6 +237,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const clearAdminSession = useCallback(() => {
+    adminTokenRef.current = null;
     setAdminUser(null);
     setState((prev) => ({
       ...prev,
@@ -246,36 +248,64 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
-  const loadAdminBootstrap = useCallback(async () => {
-    const res = await fetch(apiUrl('/api/v1/admin/bootstrap'), {
-      credentials: 'include',
-      headers: {
+  const buildAuthHeaders = useCallback(
+    (extra: HeadersInit = {}, tokenOverride?: string | null): Record<string, string> => {
+      const headers: Record<string, string> = {
         Accept: 'application/json',
         'X-Requested-With': 'XMLHttpRequest',
-      },
-    });
-    if (res.status === 401) {
-      clearAdminSession();
-      return;
-    }
-    if (!res.ok) return;
-    const data = (await res.json()) as Partial<CmsState>;
-    setState((prev) => ({
-      ...prev,
-      profile: data.profile ?? prev.profile,
-      services: data.services ?? prev.services,
-      team: data.team ?? prev.team,
-      activities: data.activities ?? prev.activities,
-      articleCategories: data.articleCategories ?? prev.articleCategories,
-      articles: data.articles ?? prev.articles,
-      consultations: data.consultations ?? prev.consultations,
-      media: data.media ?? prev.media,
-      contact: data.contact ?? prev.contact,
-      settings: data.settings ?? prev.settings,
-      users: data.users ?? prev.users,
-      logs: data.logs ?? prev.logs,
-    }));
-  }, [clearAdminSession]);
+      };
+      if (extra instanceof Headers) {
+        extra.forEach((value, key) => {
+          headers[key] = value;
+        });
+      } else if (Array.isArray(extra)) {
+        for (const [key, value] of extra) {
+          headers[key] = value;
+        }
+      } else {
+        Object.assign(headers, extra);
+      }
+      const token = tokenOverride !== undefined ? tokenOverride : adminTokenRef.current;
+      if (token) {
+        headers.Authorization = `Bearer ${token}`;
+      }
+      return headers;
+    },
+    []
+  );
+
+  const loadAdminBootstrap = useCallback(
+    async (tokenOverride?: string | null): Promise<boolean> => {
+      const res = await fetch(apiUrl('/api/v1/admin/bootstrap'), {
+        credentials: 'include',
+        cache: 'no-store',
+        headers: buildAuthHeaders({}, tokenOverride),
+      });
+      if (res.status === 401) {
+        clearAdminSession();
+        return false;
+      }
+      if (!res.ok) return false;
+      const data = (await res.json()) as Partial<CmsState>;
+      setState((prev) => ({
+        ...prev,
+        profile: data.profile ?? prev.profile,
+        services: data.services ?? prev.services,
+        team: data.team ?? prev.team,
+        activities: data.activities ?? prev.activities,
+        articleCategories: data.articleCategories ?? prev.articleCategories,
+        articles: data.articles ?? prev.articles,
+        consultations: data.consultations ?? prev.consultations,
+        media: data.media ?? prev.media,
+        contact: data.contact ?? prev.contact,
+        settings: data.settings ?? prev.settings,
+        users: data.users ?? prev.users,
+        logs: data.logs ?? prev.logs,
+      }));
+      return true;
+    },
+    [buildAuthHeaders, clearAdminSession]
+  );
 
   useEffect(() => {
     let active = true;
@@ -286,6 +316,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
           try {
             const res = await fetch(apiUrl('/api/v1/auth/status'), {
               credentials: 'include',
+              cache: 'no-store',
               headers: {
                 Accept: 'application/json',
                 'X-Requested-With': 'XMLHttpRequest',
@@ -329,12 +360,11 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       const res = await fetch(apiUrl(path), {
         ...init,
         credentials: 'include',
-        headers: {
-          Accept: 'application/json',
+        cache: 'no-store',
+        headers: buildAuthHeaders({
           'Content-Type': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
           ...(init.headers || {}),
-        },
+        }),
       });
       if (res.status === 401) {
         clearAdminSession();
@@ -342,7 +372,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       }
       return res;
     },
-    [adminUser, clearAdminSession]
+    [adminUser, buildAuthHeaders, clearAdminSession]
   );
 
   const runAdminMutation = useCallback(
@@ -397,6 +427,9 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
         xhr.withCredentials = true;
         xhr.setRequestHeader('Accept', 'application/json');
         xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+        if (adminTokenRef.current) {
+          xhr.setRequestHeader('Authorization', `Bearer ${adminTokenRef.current}`);
+        }
 
         xhr.upload.onprogress = (event) => {
           if (event.lengthComputable && onProgress) {
@@ -540,9 +573,17 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
           errors: data.errors,
         };
       }
+      adminTokenRef.current = data.token || null;
       setAdminUser(data.user);
       setAuthStatus((prev) => ({ ...prev, configured: true, checked: true }));
-      await loadAdminBootstrap();
+      const bootstrapped = await loadAdminBootstrap(data.token || null);
+      if (!bootstrapped) {
+        clearAdminSession();
+        return {
+          ok: false,
+          error: 'Sesi admin gagal diverifikasi oleh server. Silakan masuk kembali.',
+        };
+      }
       return { ok: true };
     } catch {
       return { ok: false, error: 'Tidak dapat terhubung ke server API.' };
@@ -582,8 +623,16 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
           errors: data.errors,
         };
       }
+      adminTokenRef.current = data.token || null;
       setAdminUser(data.user);
-      await loadAdminBootstrap();
+      const bootstrapped = await loadAdminBootstrap(data.token || null);
+      if (!bootstrapped) {
+        clearAdminSession();
+        return {
+          ok: false,
+          error: 'Sesi admin gagal diverifikasi oleh server. Silakan coba masuk kembali.',
+        };
+      }
       return { ok: true };
     } catch {
       return { ok: false, error: 'Tidak dapat terhubung ke server API.' };
@@ -595,10 +644,7 @@ export function CmsProvider({ children }: { children: React.ReactNode }) {
       await fetch(apiUrl('/api/v1/auth/logout'), {
         method: 'POST',
         credentials: 'include',
-        headers: {
-          Accept: 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-        },
+        headers: buildAuthHeaders(),
       });
     } catch {
       // Ignore network errors on logout

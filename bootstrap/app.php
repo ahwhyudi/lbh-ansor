@@ -13,7 +13,7 @@ return Application::configure(basePath: dirname(__DIR__))
         api: __DIR__.'/../routes/api.php',
         health: '/up',
     )
-    ->withMiddleware(function (Middleware $middleware): void {
+       ->withMiddleware(function (Middleware $middleware): void {
         $middleware->validateCsrfTokens(except: [
             'api/*',
         ]);
@@ -21,6 +21,12 @@ return Application::configure(basePath: dirname(__DIR__))
             'auth.cookie' => AuthenticateFromCookieOrBearer::class,
             'role' => EnsureAdminRole::class,
         ]);
+
+        // Jalanin auth.cookie SEBELUM auth:sanctum
+        $middleware->prependToPriorityList(
+            before: \Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests::class,
+            prepend: AuthenticateFromCookieOrBearer::class,
+        );
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(function (Request $request, \Throwable $e): bool {

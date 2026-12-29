@@ -29,6 +29,16 @@ import type {
   WebsiteSettings,
 } from '../src/types/cms.ts';
 
+export interface StoredAdminSession {
+  tokenHash: string;
+  userId: string;
+  name: string;
+  email: string;
+  role: string;
+  createdAt: number;
+  expiresAt: number;
+}
+
 export interface StoredCmsDatabase {
   profile: OrganizationProfile;
   services: LegalService[];
@@ -45,6 +55,7 @@ export interface StoredCmsDatabase {
   adminName: string | null;
   adminEmail: string | null;
   adminPasswordHash: string | null;
+  sessions: StoredAdminSession[];
 }
 
 export interface PublicCmsBootstrap {
@@ -60,7 +71,7 @@ export interface PublicCmsBootstrap {
 
 export type AdminCmsBootstrap = Omit<
   StoredCmsDatabase,
-  'adminName' | 'adminEmail' | 'adminPasswordHash'
+  'adminName' | 'adminEmail' | 'adminPasswordHash' | 'sessions'
 >;
 
 function resolveStoreFilePath(): string {
@@ -75,7 +86,8 @@ function resolveStoreFilePath(): string {
 function createInitialDb(
   adminName: string | null = null,
   adminEmail: string | null = null,
-  adminPasswordHash: string | null = null
+  adminPasswordHash: string | null = null,
+  sessions: StoredAdminSession[] = []
 ): StoredCmsDatabase {
   return {
     profile: structuredClone(INITIAL_PROFILE),
@@ -93,6 +105,7 @@ function createInitialDb(
     adminName,
     adminEmail,
     adminPasswordHash,
+    sessions,
   };
 }
 
@@ -119,12 +132,14 @@ export class CmsStore {
           ...createInitialDb(
             parsed.adminName ?? null,
             parsed.adminEmail ?? null,
-            parsed.adminPasswordHash ?? null
+            parsed.adminPasswordHash ?? null,
+            Array.isArray(parsed.sessions) ? parsed.sessions : []
           ),
           ...parsed,
           adminName: parsed.adminName ?? null,
           adminEmail: parsed.adminEmail ?? null,
           adminPasswordHash: parsed.adminPasswordHash ?? null,
+          sessions: Array.isArray(parsed.sessions) ? parsed.sessions : [],
         };
       } catch {
         const fallback = createInitialDb(null, null, null);
@@ -161,7 +176,8 @@ export class CmsStore {
     const currentName = this.db.adminName;
     const currentEmail = this.db.adminEmail;
     const currentHash = this.db.adminPasswordHash;
-    this.db = createInitialDb(currentName, currentEmail, currentHash);
+    const currentSessions = this.db.sessions;
+    this.db = createInitialDb(currentName, currentEmail, currentHash, currentSessions);
     this.persist(this.db);
     return this.getAdminBootstrap();
   }
@@ -206,6 +222,7 @@ export class CmsStore {
       adminName: _omittedName,
       adminEmail: _omittedEmail,
       adminPasswordHash: _omittedHash,
+      sessions: _omittedSessions,
       ...publicAndAdminModules
     } = this.db;
     return publicAndAdminModules;

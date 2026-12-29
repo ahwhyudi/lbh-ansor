@@ -403,8 +403,8 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
                     {authSubmitting
                       ? 'Memproses...'
                       : authStatus.configured
-                        ? 'Masuk ke Dashboard CMS'
-                        : 'Aktifkan & Masuk ke CMS'}
+                        ? 'Login'
+                        : 'Aktifkan & Login'}
                   </span>
                 </Button>
               </form>
@@ -417,7 +417,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
               onClick={() => onNavigate('/')}
               className="inline-flex items-center gap-1.5 font-medium text-[#154A14] hover:underline cursor-pointer"
             >
-              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              {/* <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" /> */}
               <span>Kembali ke Website Publik</span>
             </button>
             <span className="text-[#66706A]">Akses Terproteksi Server</span>
@@ -558,7 +558,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
         </nav>
 
         <div className="p-3 border-t border-[#E3E8E3] space-y-2 shrink-0 bg-white">
-          <Button
+          {/* <Button
             variant="soft"
             size="sm"
             onClick={() => onNavigate('/')}
@@ -566,7 +566,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
           >
             <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Kembali ke Situs Publik</span>
-          </Button>
+          </Button> */}
           <Button
             variant="secondary"
             size="sm"
@@ -574,7 +574,7 @@ export function AdminDashboard({ onNavigate }: AdminDashboardProps) {
             className="w-full hover:text-[#991B1B] hover:border-[#F5C2C2] hover:bg-[#FEF1F1]"
           >
             <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Keluar Sesi</span>
+            <span>Logout</span>
           </Button>
         </div>
       </aside>
