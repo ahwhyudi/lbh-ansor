@@ -418,14 +418,14 @@ export function ContactPage({
                       </span>
                     </Button>
 
-                    <button
+                    {/* <button
                       type="button"
                       onClick={() => setShowIntegrationNote((v) => !v)}
                       className="inline-flex items-center gap-1.5 text-[13px] font-medium text-[#525B56] hover:text-[#154A14] cursor-pointer"
                     >
                       <Code2 className="w-4 h-4" aria-hidden="true" />
                       <span>Spesifikasi Endpoint Laravel</span>
-                    </button>
+                    </button> */}
                   </div>
                 </form>
 
